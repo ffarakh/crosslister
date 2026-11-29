@@ -214,8 +214,7 @@ export function PricingPanel() {
   );
 }
 
-type Mark = { x: number; label: string; amount: number; lane: "above" | "below" };
-const GAP_EDGE = (w: number) => (48 / Math.max(240, w)) * 100;
+type Mark = { x: number; label: string; amount: number; lane: "above" | "below"; align?: "l" | "c" | "r" };
 
 function Ruler({ ai, comps, you }: { ai: ListingDraft["ai"]; comps: Comps | null; you: number | null }) {
   const box = useRef<HTMLDivElement>(null);
@@ -250,11 +249,25 @@ function Ruler({ ai, comps, you }: { ai: ListingDraft["ai"]; comps: Comps | null
     if (shop) marks.push({ x: x(shop), label: "Cheapest shop", amount: shop, lane: "above" });
     if (comps?.min != null && comps.count) marks.push({ x: x(comps.min), label: "eBay cheapest", amount: comps.min, lane: "below" });
     if (comps?.median != null && comps.count > 2) marks.push({ x: x(comps.median), label: "eBay typical", amount: comps.median, lane: "below" });
-    // Keep labels apart: move a crowded label to the other lane, or drop its text.
+    // Keep labels apart (measured in pixels, as edge labels hang to one side): move a crowded
+    // label to the other lane, or drop its text and keep just the tick.
+    const W = Math.max(240, width);
+    const alignOf = (m: Mark): Mark["align"] => ((m.x / 100) * W < 48 ? "l" : (m.x / 100) * W > W - 48 ? "r" : "c");
+    const span = (m: Mark): [number, number] => {
+      const w = Math.max(m.label.length, 7) * 6.6 + 10;
+      const cx = (m.x / 100) * W;
+      return m.align === "l" ? [cx - 4, cx - 4 + w] : m.align === "r" ? [cx + 4 - w, cx + 4] : [cx - w / 2, cx + w / 2];
+    };
     const placed: Mark[] = [];
-    const GAP = (96 / Math.max(240, width)) * 100; // labels are ~90px wide
-    for (const m of [...marks].sort((a, b) => a.x - b.x)) {
-      const clash = (lane: Mark["lane"]) => placed.some((p) => p.lane === lane && Math.abs(p.x - m.x) < GAP);
+    for (const m0 of [...marks].sort((a, b) => a.x - b.x)) {
+      const m = { ...m0, align: alignOf(m0) };
+      const [a, b] = span(m);
+      const clash = (lane: Mark["lane"]) =>
+        placed.some((p) => {
+          if (p.lane !== lane || !p.label) return false;
+          const [c, d] = span(p);
+          return a < d + 6 && c < b + 6;
+        });
       if (!clash(m.lane)) placed.push(m);
       else if (!clash(m.lane === "above" ? "below" : "above")) placed.push({ ...m, lane: m.lane === "above" ? "below" : "above" });
       else placed.push({ ...m, label: "" });
@@ -277,7 +290,7 @@ function Ruler({ ai, comps, you }: { ai: ListingDraft["ai"]; comps: Comps | null
           {model.comps.map((c, i) => <span key={i} className={`ruler-comp${c.used ? " used" : ""}`} style={{ left: `${c.x}%` }} title={c.t} />)}
         </div>
         {model.marks.map((m) => (
-          <div key={m.label + m.amount + m.lane} className={`ruler-mark ${m.lane}${m.x < GAP_EDGE(width) ? " edge-l" : m.x > 100 - GAP_EDGE(width) ? " edge-r" : ""}`} style={{ left: `${m.x}%` }}>
+          <div key={`${m.amount}-${m.lane}-${m.label}`} className={`ruler-mark ${m.lane}${m.align === "l" ? " edge-l" : m.align === "r" ? " edge-r" : ""}`} style={{ left: `${m.x}%` }}>
             {m.label && <span className="lbl">{m.label}<small>{formatPence(m.amount)}</small></span>}
           </div>
         ))}
