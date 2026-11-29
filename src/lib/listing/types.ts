@@ -122,11 +122,20 @@ export interface EbayComp {
   condition: string;
 }
 
+/** Platforms without a listing API, where the seller posts by hand and marks it here. */
+export type ManualPlatform = Exclude<Platform, "ebay">;
+export interface ManualPost {
+  postedAt: string;
+  url?: string;
+}
+
 export interface ListingDraft {
   photos: Photo[];
   shared: InheritableFields;
   platforms: { [P in Platform]: PlatformConfig<P> };
   ai: AiState;
+  /** Facebook/Vinted posts the seller made themselves (not part of what's published, so not in content hashes). */
+  manual: Partial<Record<ManualPlatform, ManualPost>>;
 }
 
 export type ResolvedListing<P extends Platform = Platform> = InheritableFields & {
@@ -168,5 +177,6 @@ export function emptyDraft(): ListingDraft {
       vinted: { enabled: false, overrides: {}, fields: { category: "", size: "", parcelSize: "" } },
     },
     ai: { provenance: {}, questions: [], uncertainties: [], visibleDefects: [] },
+    manual: {},
   };
 }

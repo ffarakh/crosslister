@@ -3,7 +3,7 @@ import type { ListingDraft, Platform } from "@/lib/listing/types";
 import { validatePlatform, type Issue } from "@/lib/listing/validate";
 import type { Outcome, PlatformAdapter } from "./adapters/types";
 
-export type PlatformRowStatus = "idle" | "submitting" | "published" | "failed" | "uncertain" | "blocked";
+export type PlatformRowStatus = "idle" | "submitting" | "published" | "failed" | "uncertain" | "blocked" | "ended";
 
 export interface ClaimResult {
   claimed: boolean;
@@ -119,7 +119,7 @@ export class MemoryPublishStore implements PublishStore {
   async claim(l: string, p: Platform): Promise<ClaimResult> {
     const k = this.key(l, p);
     const row = this.rows.get(k) ?? { status: "idle" as PlatformRowStatus, externalId: null, externalUrl: null, submittedAt: null, attempts: 0 };
-    if (["idle", "failed", "blocked"].includes(row.status)) {
+    if (["idle", "failed", "blocked", "ended"].includes(row.status)) {
       const next = { ...row, status: "submitting" as PlatformRowStatus, submittedAt: this.now(), attempts: row.attempts + 1 };
       this.rows.set(k, next);
       return { claimed: true, status: "submitting", externalId: next.externalId, externalUrl: next.externalUrl, submittedAt: next.submittedAt };

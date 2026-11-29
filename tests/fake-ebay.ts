@@ -6,11 +6,15 @@ export type Fault =
   | { on: "publish"; kind: "timeout_after_commit" } // eBay creates the listing but the response is lost
   | { on: "publish"; kind: "timeout_before_commit" } // request never reaches eBay
   | { on: "publish"; kind: "error400"; message: string }
-  | { on: "put_item"; kind: "error400"; message: string };
+  | { on: "put_item"; kind: "error400"; message: string }
+  | { on: "update_offer"; kind: "error400"; message: string }
+  | { on: "withdraw"; kind: "timeout_after_commit" }
+  | { on: "withdraw"; kind: "error400"; message: string };
 
 export class FakeEbay {
   items = new Map<string, unknown>();
-  offers = new Map<string, { offerId: string; sku: string; body: unknown; status: "PUBLISHED" | "UNPUBLISHED"; listingId?: string }>();
+  offers = new Map<string, { offerId: string; sku: string; body: unknown; status: "PUBLISHED" | "UNPUBLISHED"; listingId?: string; soldQuantity?: number }>();
+  endedListings: string[] = [];
   calls: { method: string; path: string; headers: Record<string, string>; body?: unknown }[] = [];
   faults: Fault[] = [];
   private seq = 1;
@@ -43,7 +47,17 @@ export class FakeEbay {
       const list = [...this.offers.values()].filter((o) => o.sku === sku);
       if (!list.length) return json(404, { errors: [{ errorId: 25713, message: "This Offer is not available." }] });
       return json(200, {
-        offers: list.map((o) => ({ offerId: o.offerId, sku: o.sku, status: o.status, listing: o.listingId ? { listingId: o.listingId, listingStatus: "ACTIVE" } : undefined })),
+        offers: list.map((o) => {
+          const b = o.body as { availableQuantity?: number; pricingSummary?: unknown };
+          return {
+            offerId: o.offerId,
+            sku: o.sku,
+            status: o.status,
+            availableQuantity: b.availableQuantity,
+            pricingSummary: b.pricingSummary,
+            listing: o.listingId ? { listingId: o.listingId, listingStatus: "ACTIVE", soldQuantity: o.soldQuantity ?? 0 } : undefined,
+          };
+        }),
       });
     }
     if (p === "/sell/inventory/v1/offer" && method === "POST") {
@@ -55,6 +69,8 @@ export class FakeEbay {
       return json(201, { offerId });
     }
     if ((m = p.match(/^\/sell\/inventory\/v1\/offer\/([^/]+)$/)) && method === "PUT") {
+      const f = take("update_offer");
+      if (f && f.kind === "error400") return json(400, { errors: [{ errorId: 25002, message: f.message }] });
       const o = this.offers.get(m[1]);
       if (!o) return json(404, { errors: [{ message: "not found" }] });
       o.body = body;
@@ -70,6 +86,18 @@ export class FakeEbay {
       o.listingId = String(110000000000 + this.publishCount++);
       if (f?.kind === "timeout_after_commit") throw new DOMException("The operation timed out.", "TimeoutError");
       return json(200, { listingId: o.listingId });
+    }
+    if ((m = p.match(/^\/sell\/inventory\/v1\/offer\/([^/]+)\/withdraw$/)) && method === "POST") {
+      const f = take("withdraw");
+      if (f?.kind === "error400") return json(400, { errors: [{ errorId: 25002, message: f.message }] });
+      const o = this.offers.get(m[1]);
+      if (!o || o.status !== "PUBLISHED") return json(400, { errors: [{ errorId: 25713, message: "This Offer is not available." }] });
+      const listingId = o.listingId!;
+      this.endedListings.push(listingId);
+      o.status = "UNPUBLISHED";
+      o.listingId = undefined;
+      if (f?.kind === "timeout_after_commit") throw new DOMException("The operation timed out.", "TimeoutError");
+      return json(200, { listingId });
     }
     return json(404, { errors: [{ message: `unhandled ${method} ${p}` }] });
   };

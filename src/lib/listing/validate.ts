@@ -1,4 +1,4 @@
-import { findGtin, isValidGtin } from "./gtin";
+import { findGtin, isGtinKey, isValidGtin } from "./gtin";
 import { resolveListing } from "./resolve";
 import { PLATFORM_LABEL, type ListingDraft, type Platform, type ResolvedListing } from "./types";
 
@@ -57,8 +57,10 @@ export function validatePlatform(draft: ListingDraft, platform: Platform): Issue
     for (const a of f.requiredAspects)
       if (!have.has(a.toLowerCase())) push(`attr:${a}`, `eBay requires "${a}" for this category`);
     const gtin = findGtin(r.attributes);
-    if (gtin && !isValidGtin(gtin))
-      push("attr:barcode", `Barcode ${gtin} doesn't pass the check-digit test — it may be misread. It won't be sent to eBay until it's fixed.`, "warning");
+    if (gtin && !isValidGtin(gtin)) {
+      const key = Object.keys(r.attributes).find((k) => isGtinKey(k) && r.attributes[k].replace(/\D/g, "") === gtin) ?? "barcode";
+      push(`attr:${key}`, `Barcode ${gtin} doesn't pass the check-digit test — it may be misread. It won't be sent to eBay until it's fixed.`, "warning");
+    }
   }
 
   if (platform === "facebook") {

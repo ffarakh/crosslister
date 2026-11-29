@@ -11,7 +11,7 @@ export async function GET(_: Request, { params }: Ctx) {
     const listing = await loadListing(sb, id);
     const { data: rows } = await sb
       .from("platform_listings")
-      .select("platform, status, external_id, external_url, last_error, updated_at")
+      .select("platform, status, external_id, external_url, last_error, content_hash, updated_at")
       .eq("listing_id", id);
     return Response.json({ ...listing, platformRows: rows ?? [] });
   } catch (e) {
@@ -47,8 +47,13 @@ export async function DELETE(_: Request, { params }: Ctx) {
     const user = await requireUser(sb);
     const { draft } = await loadListing(sb, id);
     const { data: live } = await sb.from("platform_listings").select("platform").eq("listing_id", id).eq("status", "published");
-    if (live?.length) throw new HttpError(409, "This item is live on a marketplace. End those listings first.");
-    if (draft.photos.length) await sb.storage.from("photos").remove(draft.photos.map((p) => p.path).filter((p) => p.startsWith(`${user.id}/`)));
+    if (live?.length) throw new HttpError(409, "This item is live on eBay. End the eBay listing first, then delete it.");
+    // Remove every file in the item's folder (including photos removed from the item earlier).
+    const folder = `${user.id}/${id}`;
+    const { data: files } = await sb.storage.from("photos").list(folder, { limit: 1000 });
+    const paths = new Set([...(files ?? []).map((f) => `${folder}/${f.name}`), ...draft.photos.map((p) => p.path)]);
+    const own = [...paths].filter((p) => p.startsWith(`${user.id}/`));
+    if (own.length) await sb.storage.from("photos").remove(own);
     const { error } = await sb.from("listings").delete().eq("id", id);
     if (error) throw new Error(error.message);
     return Response.json({ ok: true });

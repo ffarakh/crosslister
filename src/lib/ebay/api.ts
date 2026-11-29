@@ -115,6 +115,18 @@ export class EbayApi {
     return r.data;
   }
 
+  /**
+   * Ends the live listing for a published offer. Per eBay, the offer itself remains (UNPUBLISHED)
+   * and a later publishOffer relists it under a new listing ID.
+   */
+  async withdrawOffer(offerId: string) {
+    const r = await this.call<{ listingId?: string; warnings?: EbayErrorItem[] }>(
+      "POST",
+      `/sell/inventory/v1/offer/${encodeURIComponent(offerId)}/withdraw`,
+    );
+    return r.data ?? {};
+  }
+
   async listLocations() {
     const r = await this.call<{ locations?: { merchantLocationKey: string; name?: string; location?: unknown }[] }>(
       "GET",
@@ -326,5 +338,8 @@ export interface EbayOffer {
   offerId: string;
   sku: string;
   status?: "PUBLISHED" | "UNPUBLISHED";
-  listing?: { listingId?: string; listingStatus?: string };
+  availableQuantity?: number;
+  pricingSummary?: { price?: { value?: string; currency?: string } };
+  /** listingStatus: ACTIVE | OUT_OF_STOCK | INACTIVE | ENDED | EBAY_ENDED | NOT_LISTED (eBay ListingStatusEnum). */
+  listing?: { listingId?: string; listingStatus?: string; soldQuantity?: number; listingOnHold?: boolean };
 }

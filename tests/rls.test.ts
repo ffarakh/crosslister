@@ -34,7 +34,7 @@ beforeAll(async () => {
     insert into auth.users values ('${A}'), ('${B}');
   `);
   // Apply every non-storage migration so tests cover the policies as deployed.
-  for (const m of ["0001_init.sql", "0003_rate_limits.sql", "0004_perf.sql"])
+  for (const m of ["0001_init.sql", "0003_rate_limits.sql", "0004_perf.sql", "0005_end_relist.sql"])
     await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations", m), "utf8"));
   await db.exec(`
     grant usage on schema public to authenticated;
@@ -86,12 +86,16 @@ describe("claim_platform_publish (duplicate-prevention lock)", () => {
     expect(two.rows[0]).toMatchObject({ claimed: false, status: "submitting" });
   });
 
-  it("published and uncertain rows are never re-claimed; failed ones are", async () => {
-    for (const [status, expected] of [["published", false], ["uncertain", false], ["failed", true], ["blocked", true]] as const) {
+  it("published and uncertain rows are never re-claimed; failed, blocked and ended ones are", async () => {
+    for (const [status, expected] of [["published", false], ["uncertain", false], ["failed", true], ["blocked", true], ["ended", true]] as const) {
       await as(A, `update platform_listings set status = $2 where listing_id = $1 and platform = 'ebay'`, [listingA, status]);
       const r = await as<{ claimed: boolean }>(A, `select * from claim_platform_publish($1,'ebay','h')`, [listingA]);
       expect(r.rows[0].claimed, status).toBe(expected);
     }
+  });
+
+  it("rejects statuses outside the known set", async () => {
+    await expect(as(A, `update platform_listings set status = 'deleted' where listing_id = $1 and platform = 'ebay'`, [listingA])).rejects.toThrow(/check constraint/);
   });
 
   it("only one row can ever exist per listing and platform", async () => {

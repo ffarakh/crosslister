@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { Icon } from "@/components/ui/Icon";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 
 /** Email + password sign-in. No emails are sent, so no rate limits or expiring links. */
@@ -9,57 +10,84 @@ export default function Login() {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState("");
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
-    setMsg(null);
+    setMsg("");
     const sb = supabaseBrowser();
     const creds = { email: email.trim(), password };
     const { data, error } = mode === "signin" ? await sb.auth.signInWithPassword(creds) : await sb.auth.signUp(creds);
     setBusy(false);
-    if (error) return setMsg({ ok: false, text: friendly(error.message) });
+    if (error) return setMsg(friendly(error.message));
     if (mode === "signup" && !data.session)
-      return setMsg({ ok: false, text: "Account created but Supabase wants email confirmation. Turn off 'Confirm email' in Supabase, then sign in." });
+      return setMsg("Your account was created, but Supabase is waiting for email confirmation. Turn off “Confirm email” in Supabase → Authentication, then sign in.");
     router.replace("/");
     router.refresh();
   }
 
+  const signin = mode === "signin";
+
   return (
     <main className="auth">
       <section className="auth-hero">
-        <div className="auth-mark">⇄</div>
-        <h1>List once.<br />Publish everywhere.</h1>
-        <p>Upload your photos a single time. Crosslister builds a tidy listing, lets you tweak the price per marketplace, and publishes to eBay in one click.</p>
-        <ul className="auth-points">
-          <li><span>①</span> One editor for every marketplace</li>
-          <li><span>②</span> Per-platform prices &amp; details</li>
-          <li><span>③</span> Review, then publish in a click</li>
-        </ul>
+        <div className="auth-tagline">
+          <span className="sticker sticker-xl auth-sticker" aria-hidden><span className="cur">£</span>79.99</span>
+          <div>
+            <h1>One set of photos. Three marketplaces.</h1>
+            <p>Crosslister drafts the listing from your photos, checks what the item is selling for, and publishes it to eBay. Facebook and Vinted versions come ready to paste.</p>
+          </div>
+        </div>
+        <div className="auth-where" aria-label="Sells on">
+          <span>eBay UK</span>
+          <span>Facebook Marketplace</span>
+          <span>Vinted</span>
+        </div>
       </section>
 
       <section className="auth-panel">
         <div className="auth-box">
-          <h2>{mode === "signin" ? "Welcome back" : "Create your account"}</h2>
-          <p className="muted">{mode === "signin" ? "Sign in to your listings." : "Set up your Crosslister account."}</p>
-          <form onSubmit={submit} className="stack" style={{ marginTop: "1rem" }}>
-            <label className="fieldlabel">
-              Email
-              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
+          <h2>{signin ? "Sign in" : "Create your account"}</h2>
+          <p className="sub">{signin ? "Welcome back. Your items are where you left them." : "Use an email and a password of 8 or more characters."}</p>
+          <form onSubmit={submit} className="auth-form" noValidate={false}>
+            <label className="field">
+              <span className="field-label">Email</span>
+              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" placeholder="you@example.com" />
             </label>
-            <label className="fieldlabel">
-              Password
-              <input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="8+ characters" autoComplete={mode === "signin" ? "current-password" : "new-password"} />
+            <label className="field">
+              <span className="field-head">
+                <span className="field-label">Password</span>
+                <button type="button" className="textbtn quiet small" style={{ marginLeft: "auto" }} onClick={() => setShow((s) => !s)}>
+                  {show ? "Hide" : "Show"}
+                </button>
+              </span>
+              <input
+                type={show ? "text" : "password"}
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete={signin ? "current-password" : "new-password"}
+              />
             </label>
-            <button className="primary big" disabled={busy}>{busy ? "…" : mode === "signin" ? "Sign in" : "Create account"}</button>
+            {msg && (
+              <div className="note note-bad" role="alert">
+                <Icon name="alert" />
+                <span>{msg}</span>
+              </div>
+            )}
+            <button className="btn btn-primary btn-lg btn-block" disabled={busy}>
+              {busy && <span className="spinner" />}
+              {signin ? "Sign in" : "Create account"}
+            </button>
           </form>
-          {msg && <p className={msg.ok ? "ok" : "err"} style={{ marginTop: "0.8rem" }}>{msg.text}</p>}
-          <p className="small" style={{ marginTop: "1rem" }}>
-            {mode === "signin" ? "First time here?" : "Already have an account?"}{" "}
-            <button className="link" onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setMsg(null); }}>
-              {mode === "signin" ? "Create an account" : "Sign in"}
+          <p className="auth-switch">
+            {signin ? "New here? " : "Already have an account? "}
+            <button className="textbtn" onClick={() => { setMode(signin ? "signup" : "signin"); setMsg(""); }}>
+              {signin ? "Create an account" : "Sign in instead"}
             </button>
           </p>
         </div>
@@ -69,8 +97,10 @@ export default function Login() {
 }
 
 function friendly(m: string) {
-  if (/invalid login credentials/i.test(m)) return "Wrong email or password.";
-  if (/signups not allowed|signup.*disabled/i.test(m)) return "New sign-ups are turned off.";
-  if (/already registered/i.test(m)) return "That email already has an account — sign in instead.";
+  if (/invalid login credentials/i.test(m)) return "That email and password don't match. Check them and try again.";
+  if (/signups not allowed|signup.*disabled/i.test(m)) return "New accounts are switched off for this Crosslister. Ask the owner to create one for you.";
+  if (/already registered/i.test(m)) return "That email already has an account. Sign in instead.";
+  if (/password should be at least/i.test(m)) return "Use a password of at least 8 characters.";
+  if (/rate limit/i.test(m)) return "Too many attempts. Wait a minute, then try again.";
   return m;
 }

@@ -6,13 +6,17 @@ List an item once, review per-marketplace versions, and publish to eBay in one c
 
 ## What it does
 
-- **Upload photos once.** An AI draft (Claude, vision) reads *your* photos and writes the title, description and item specifics. It never invents brand, size, model or condition, and never edits or replaces photos.
-- **Pricing research.** The draft looks up the item's RRP and the cheapest brand-new prices at UK retailers (with links), and the free eBay Browse API shows current live eBay listings with the cheapest and typical price.
+- **Start from photos.** "New item from photos" (or drop photos anywhere on the items page) creates the item, uploads the photos and starts the AI draft in one go. An AI draft (Claude, vision) reads *your* photos and writes the title, description and item specifics. It never invents brand, size, model or condition, and never edits or replaces photos. You can keep editing while it runs; your edits win.
+- **Price check.** The draft looks up the item's RRP and the cheapest brand-new prices at UK retailers (with links), and the free eBay Browse API loads current live eBay listings automatically. A price ruler shows where your buyer's total sits against all of them, and every "Match" sets your price so the eBay buyer's all-in total (price + buyer protection + postage) equals the price you matched.
 - **Photo check.** The AI rates your photos (good / usable / reshoot) with specific tips.
-- **Shared listing + per-platform overrides.** Every marketplace inherits the shared fields; edit a value on a platform tab to override it there only (e.g. £30 on eBay, £25 on Vinted). "Reset to shared value" undoes it.
-- **Validation before publishing**, including eBay's category-required item specifics (pre-added as blanks when you pick a category).
+- **Shared listing + per-platform versions.** Every marketplace inherits the shared fields; edit a value on a platform tab to change it there only (e.g. £30 on eBay, £25 on Facebook). "Use shared" undoes it.
+- **Validation before publishing**, including eBay's category-required item specifics (pre-added when you pick a category). Problems are grouped in the sidebar and jump you to the field.
 - **One-click eBay publishing** through eBay's official Sell Inventory API with OAuth.
-- **Facebook Marketplace & Vinted helpers.** Neither platform offers a listing API to individual sellers, and both prohibit automated posting, so the app prepares tailored, ready-to-paste text (collection/cash terms for Facebook; brand-new framing and specifics for Vinted) with one-tap copy and photo download.
+- **Managing live eBay listings.** Update the live listing after edits (the app tells you when it's out of date), "Sold one somewhere else" (lowers the eBay quantity, or ends the listing on the last one, so you can't oversell), end a listing, relist it, and refresh eBay's live status (active / out of stock / sold count).
+- **Facebook Marketplace & Vinted helpers.** Neither platform offers a listing API to individual sellers, and both prohibit automated posting, so the app prepares each field separately with copy buttons (collection and cash terms for Facebook; brand-new wording, specifics and no-bundles for Vinted), saves all photos to your phone through the share sheet, and lets you mark the item as posted so the items list shows where everything is.
+- **Items list** with cover photos, price tags, per-marketplace status, search, filters (drafts / live / problems), duplicate and delete.
+- **Safe editing.** Autosave with a visible save state, retry on failure, a warning before closing with unsaved changes, undo for removed photos, and paste-to-upload for photos on desktop.
+- **Light and dark themes**, a phone layout with a fixed publish bar, and keyboard-accessible dialogs and menus.
 
 ## Integration status
 
@@ -31,8 +35,11 @@ Editor ── photos ───────────────────�
   │  Draft from photos ─────────▶ /api/listings/:id/ai ────────────────────────▶ Anthropic API (vision + web search)
   │  Pricing ───────────────────▶ /api/ebay/comps ─────────────────────────────▶ eBay Browse API
   │  Review (final version + content hash) ◀─ /api/listings/:id/review
-  └─ Publish (confirmed hashes) ▶ /api/listings/:id/publish ─▶ orchestrator ──▶ eBay Inventory API
+  ├─ Publish (confirmed hashes) ▶ /api/listings/:id/publish ─▶ orchestrator ──▶ eBay Inventory API
+  └─ Update / end / status ─────▶ /api/listings/:id/ebay ────────────────────▶ eBay Inventory API
 ```
+
+**Live listing management** uses the same Inventory API: `createOrReplaceInventoryItem` + `updateOffer` revise a published listing in place; `withdrawOffer` ends it (the offer stays, so `publishOffer` relists it under a new listing ID); `getOffers` reports listing status and sold quantity. An update only sends the exact version the seller confirmed (content-hash check), and an end that loses its response is checked against eBay rather than guessed.
 
 **Publishing safety**
 - Each platform publishes independently, so one failure never blocks the others.
@@ -62,7 +69,7 @@ npm install
 cp .env.example .env.local     # fill in values
 # apply supabase/migrations/*.sql in order (SQL editor or `supabase db push`)
 npm run dev
-npm test                       # 53 tests
+npm test                       # 81 tests
 ```
 
 **Environment variables:**
@@ -80,11 +87,14 @@ Sign-in is email + password (Supabase Auth). Turn off "Confirm email" and, for a
 
 ## Tests
 
-53 tests (Vitest), including real migrations run in an embedded Postgres:
+81 tests (Vitest), including real migrations run in an embedded Postgres:
 - Inheritance and overrides
 - Required-field validation
 - Partial publishing failures
 - Duplicate prevention, including simultaneous clicks
 - Uncertain-result reconciliation
+- Updating, ending and relisting live eBay listings (against a fake Inventory API with fault injection)
+- Merging an AI draft with edits made while it ran
+- eBay buyer protection and all-in pricing
 - Per-user data isolation (RLS) and the claim lock
 - AI safeguards

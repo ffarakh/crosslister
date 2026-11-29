@@ -102,12 +102,112 @@ export function buildOffer(r: ResolvedListing<"ebay">, sku: string) {
   };
 }
 
-const publishedOf = (offers: EbayOffer[]) => offers.find((o) => o.status === "PUBLISHED" && o.listing?.listingId);
+// eBay ListingStatusEnum values that mean the listing is no longer on the site.
+const ENDED_STATUSES = new Set(["ENDED", "EBAY_ENDED", "NOT_LISTED"]);
+const isLiveOffer = (o: EbayOffer) => o.status === "PUBLISHED" && !!o.listing?.listingId && !ENDED_STATUSES.has(o.listing?.listingStatus ?? "");
+const publishedOf = (offers: EbayOffer[]) => offers.find(isLiveOffer);
 
 function failed(e: unknown, step: string): Outcome {
   if (e instanceof EbayApiError)
     return { status: "failed", message: `eBay rejected ${step}: ${e.message}`, details: { httpStatus: e.status, errors: e.errors } };
   return { status: "failed", message: `${step} failed: ${(e as Error).message}` };
+}
+
+// ---------------------------------------------------------------------------
+// Managing a listing after it's live: status, revise (push edits), end.
+// ---------------------------------------------------------------------------
+
+export interface EbayLiveStatus {
+  live: boolean;
+  offerId: string | null;
+  listingId: string | null;
+  url: string | null;
+  /** eBay's listing status, e.g. ACTIVE, OUT_OF_STOCK, ENDED. null when there's no listing. */
+  listingStatus: string | null;
+  availableQuantity: number | null;
+  soldQuantity: number | null;
+  pricePence: number | null;
+  onHold: boolean;
+}
+
+/** What eBay currently has for this item (read-only). */
+export async function ebayLiveStatus(api: EbayApi, env: EbayEnv, listingId: string): Promise<EbayLiveStatus> {
+  const offers = await api.getOffers(skuFor(listingId));
+  const o = publishedOf(offers) ?? offers.find((x) => x.listing?.listingId) ?? offers[0];
+  const lid = o?.listing?.listingId ?? null;
+  const price = o?.pricingSummary?.price?.value;
+  return {
+    live: !!o && isLiveOffer(o),
+    offerId: o?.offerId ?? null,
+    listingId: lid,
+    url: lid ? ebayItemUrl(env, lid) : null,
+    listingStatus: o?.listing?.listingStatus ?? (o?.status === "UNPUBLISHED" ? "NOT_LISTED" : null),
+    availableQuantity: o?.availableQuantity ?? null,
+    soldQuantity: o?.listing?.soldQuantity ?? null,
+    pricePence: price != null && price !== "" ? Math.round(Number(price) * 100) : null,
+    onHold: Boolean(o?.listing?.listingOnHold),
+  };
+}
+
+export type ManageOutcome =
+  | { status: "updated"; url: string; listingId: string; warnings?: string[] }
+  | { status: "ended" }
+  | { status: "not_live"; message: string }
+  | { status: "failed"; message: string; details?: unknown }
+  | { status: "uncertain"; message: string };
+
+/**
+ * Push the current eBay version of the item to the live listing. Both calls are full replacements:
+ * createOrReplaceInventoryItem updates live listings for that SKU, and updateOffer on a PUBLISHED
+ * offer revises the listing (listingDescription is required there, and buildOffer always sends it).
+ */
+export async function reviseEbayListing(api: EbayApi, env: EbayEnv, listingId: string, r: ResolvedListing<"ebay">, photoUrls: string[]): Promise<ManageOutcome> {
+  const sku = skuFor(listingId);
+  let live: EbayOffer | undefined;
+  try {
+    live = publishedOf(await api.getOffers(sku));
+  } catch (e) {
+    return { status: "failed", message: `Couldn't reach eBay: ${(e as Error).message}` };
+  }
+  if (!live) return { status: "not_live", message: "This item isn't live on eBay, so there's nothing to update. Publish it instead." };
+
+  try {
+    await api.putInventoryItem(sku, buildInventoryItem(r, photoUrls));
+    await api.updateOffer(live.offerId, buildOffer(r, sku));
+  } catch (e) {
+    if (e instanceof EbayTransportError)
+      return { status: "uncertain", message: `Lost contact with eBay mid-update (${e.message}). Some changes may have gone through — refresh the eBay status and update again if needed.` };
+    const f = failed(e, "the update") as { message: string; details?: unknown };
+    return { status: "failed", message: f.message, details: f.details };
+  }
+  const id = live.listing!.listingId!;
+  return { status: "updated", url: ebayItemUrl(env, id), listingId: id };
+}
+
+/** End the live listing (eBay withdrawOffer). The offer stays, so the item can be relisted later. */
+export async function endEbayListing(api: EbayApi, listingId: string): Promise<ManageOutcome> {
+  let live: EbayOffer | undefined;
+  try {
+    live = publishedOf(await api.getOffers(skuFor(listingId)));
+  } catch (e) {
+    return { status: "failed", message: `Couldn't reach eBay: ${(e as Error).message}` };
+  }
+  if (!live) return { status: "ended" }; // already ended on eBay (sold out, or ended on the eBay site)
+  try {
+    await api.withdrawOffer(live.offerId);
+    return { status: "ended" };
+  } catch (e) {
+    if (e instanceof EbayTransportError) {
+      try {
+        if (!publishedOf(await api.getOffers(skuFor(listingId)))) return { status: "ended" };
+      } catch {
+        /* fall through */
+      }
+      return { status: "uncertain", message: `Lost contact with eBay while ending the listing (${e.message}). Refresh the eBay status to check.` };
+    }
+    const f = failed(e, "ending the listing") as { message: string; details?: unknown };
+    return { status: "failed", message: f.message, details: f.details };
+  }
 }
 
 export function createEbayAdapter(opts: { api: EbayApi; env: EbayEnv }): PlatformAdapter {
