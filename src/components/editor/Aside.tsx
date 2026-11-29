@@ -87,7 +87,7 @@ export function PriceBlock() {
           </dl>
           <form className="target" onSubmit={(e) => { e.preventDefault(); setTargetPrice(); }}>
             <label htmlFor="target-total">Make the buyer pay</label>
-            <span className="affix"><span>£</span><input id="target-total" inputMode="decimal" placeholder="79.99" value={target} onChange={(e) => setTarget(e.target.value)} /></span>
+            <span className="affix"><span>£</span><input id="target-total" inputMode="decimal" placeholder={t ? (t.totalPence / 100).toFixed(2) : "79.99"} value={target} onChange={(e) => setTarget(e.target.value)} /></span>
             <button className="btn btn-sm" disabled={!parsePounds(target)}>Set</button>
           </form>
         </>
